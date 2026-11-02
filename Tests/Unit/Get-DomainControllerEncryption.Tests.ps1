@@ -45,6 +45,11 @@ Describe 'Get-DomainControllerEncryption' {
             $result.TotalDCs | Should -Be 2
         }
 
+        It 'Returns the DNS name of the queried domain' {
+            $result = Get-DomainControllerEncryption -ServerParams @{}
+            $result.DomainName | Should -Be 'contoso.com'
+        }
+
         It 'Reports all DCs as AES configured' {
             $result = Get-DomainControllerEncryption -ServerParams @{}
             $result.AESConfigured | Should -Be 2

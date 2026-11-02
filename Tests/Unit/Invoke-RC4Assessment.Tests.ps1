@@ -67,6 +67,20 @@ Describe 'Invoke-RC4Assessment' {
         $result.Domain | Should -Be 'contoso.com'
     }
 
+    It 'Reports the queried domain, not the caller domain, when -Server targets another forest' {
+        Mock -ModuleName 'RC4-ADAssessment' Get-ADDomain -ParameterFilter { $Server -eq 'dc01.fabrikam.com' } {
+            [PSCustomObject]@{ DNSRoot = 'fabrikam.com'; DistinguishedName = 'DC=fabrikam,DC=com' }
+        }
+        $result = Invoke-RC4Assessment -Server 'dc01.fabrikam.com'
+        $result.Domain | Should -Be 'fabrikam.com'
+    }
+
+    It 'Does not fall back to the caller domain when the server domain cannot be resolved' {
+        Mock -ModuleName 'RC4-ADAssessment' Get-ADDomain -ParameterFilter { $Server -eq 'dc01.fabrikam.com' } { throw 'unreachable' }
+        $result = Invoke-RC4Assessment -Server 'dc01.fabrikam.com'
+        $result.Domain | Should -Not -Be 'contoso.com'
+    }
+
     It 'Populates OverallStatus' {
         $result = Invoke-RC4Assessment
         $result.OverallStatus | Should -BeIn @('OK', 'WARNING', 'CRITICAL')

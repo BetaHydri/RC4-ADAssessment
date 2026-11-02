@@ -139,8 +139,9 @@ elseif ($Server) {
         (Get-ADDomain @serverParams).DNSRoot
     }
     catch {
+        # Never fall back to the caller's domain: with a cross-forest (admin forest) identity it is the wrong domain
         Write-Verbose "Could not resolve domain from server '$Server': $($_.Exception.Message)"
-        (Get-ADDomain).DNSRoot
+        if ($Server -match '^[^.]+\.(.+)$') { $Matches[1] } else { $Server }
     }
 }
 else {
@@ -166,6 +167,11 @@ $results = @{
 try {
     # 1. Domain Controller Assessment
     $results.DomainControllers = Get-DomainControllerEncryption -ServerParams $serverParams
+
+    # The domain actually queried is authoritative for display and export names
+    if ($results.DomainControllers.DomainName) {
+        $results.Domain = $results.DomainControllers.DomainName
+    }
 
     # 2. Trust Assessment
     $results.Trusts = Get-TrustEncryptionAssessment -ServerParams $serverParams

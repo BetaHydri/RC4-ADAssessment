@@ -26,6 +26,7 @@ function Get-DomainControllerEncryption {
     Write-Section "Domain Controller Encryption Configuration"
 
     $assessment = @{
+        DomainName         = $null  # DNS name of the domain actually queried (not the caller's domain)
         TotalDCs           = 0
         RODCCount          = 0
         AESConfigured      = 0
@@ -52,6 +53,7 @@ function Get-DomainControllerEncryption {
         else {
             $domainInfo = Get-ADDomain
         }
+        $assessment.DomainName = [string]$domainInfo.DNSRoot
         $dcOU = "OU=Domain Controllers,$($domainInfo.DistinguishedName)"
 
         Write-Finding -Status "INFO" -Message "Analyzing domain: $($domainInfo.DNSRoot)"

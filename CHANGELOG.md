@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [5.1.1] - 2026-11-02
+
+### Fixed
+
+- Wrong domain name in the summary, recommendations and export file names when the
+  assessment runs under an identity from a different forest (e.g. admin forest
+  assessing another forest's domain). The domain name is now taken from the domain
+  that was actually queried (`Get-DomainControllerEncryption` returns `DomainName`)
+  and no longer falls back to the caller's logon domain when it cannot be resolved
+  from `-Server`. Display issue only; the queries themselves were always correct.
+
 ## [5.1.0] - 2026-04-29
 
 ### Added
