@@ -125,7 +125,7 @@ KDC Registry Configuration Assessment
 KDCSVC System Event Assessment (CVE-2026-20833)
 ────────────────────────────────────────────────────────────────
 ✅ No KDCSVC events found - no RC4 risks detected (CVE-2026-20833)
-  Note: KDCSVC events are logged by the January 2026+ security update regardless of RC4DefaultDisablementPhase
+  Note: KDCSVC events 201-209 are logged by the January 2026+ security update (TGS only)
 
 Trust Encryption Assessment (Post-November 2022 Logic)
 ────────────────────────────────────────────────────────────────
@@ -137,14 +137,12 @@ Overall Security Assessment
 ⚠️  Security warnings detected - remediation recommended
 
   Recommendations & Remediation:
-    • WARNING: [contoso.com] RC4DefaultDisablementPhase not set
-      # Step 1: Deploy January 2026+ security updates on all DCs
-      # Step 2: Set RC4DefaultDisablementPhase to 1 (administrative checkpoint before enforcement):
-      PS> Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Kerberos\Parameters' `
-            -Name 'RC4DefaultDisablementPhase' -Value 1 -Type DWord
-      PS> Restart-Service Kdc
-      # Step 3: Monitor KDCSVC events 201-209 (logged automatically after installing the security update)
-      # Step 4: When audit events are clear, enable Enforcement mode (value 2)
+    • WARNING: [contoso.com] RC4DefaultDisablementPhase = 0 (legacy rollback value; ignored on DCs with the July 2026+ update)
+      # Step 1: Make sure all DCs have the July 2026 (or later) security update - then this key is no longer read
+      # Step 2: Remove the stale value on each DC:
+      PS> Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Kerberos\Parameters' -Name 'RC4DefaultDisablementPhase'
+      # Step 3: For services that still need RC4, set msDS-SupportedEncryptionTypes explicitly on the ACCOUNT (0x1C) - then migrate them to AES (0x18)
+      # Verify against current Microsoft guidance (KB5073381)
 
   💡 Tip: Use -IncludeGuidance for the full reference manual
 ```
@@ -267,8 +265,8 @@ Tables are grouped by domain, showing all DCs, event logs, and trusts across the
 ## 📊 Understanding the Results
 
 ### Overall Status
-- **🟢 OK** - No DES/RC4 usage detected, environment is ready for July 2026
-- **🟡 WARNING** - RC4 detected, should be removed before July 2026 deadline
+- **🟢 OK** - No DES/RC4 usage detected, no remaining RC4/DES dependencies found
+- **🟡 WARNING** - RC4 detected, should be removed (RC4 enforcement is active since July 2026)
 - **🔴 CRITICAL** - DES detected or active RC4 usage in event logs
 
 ### Domain Controllers
@@ -287,13 +285,13 @@ Tables are grouped by domain, showing all DCs, event logs, and trusts across the
 
 ### KDC Registry (v2.3.0+)
 - **DefaultDomainSupportedEncTypes** - OS-level encryption defaults
-- **RC4DefaultDisablementPhase** - Set to 1 (checkpoint), then 2 (Enforce) per CVE-2026-20833. KDCSVC audit events are logged after installing the security update regardless of this value.
+- **RC4DefaultDisablementPhase** - Set to 1 (checkpoint), then 2 (Enforce) per CVE-2026-20833 on DCs **without** the July 2026+ update; on updated DCs enforcement is the only supported mode and the value is no longer read. KDCSVC audit events are logged after installing the security update regardless of this value. Verify against current Microsoft guidance (KB5073381).
 
 ### KDCSVC System Events (v2.4.0+)
-- **Events 201-209** - KDCSVC events in System log indicating RC4 risks (CVE-2026-20833)
+- **Events 201-209** - KDCSVC events in System log indicating RC4 risks (CVE-2026-20833); they cover service-ticket (TGS) requests only — 4768 (AS/TGT) and 4769 (TGS) are separate Security audit events
 - Logged by the January 2026+ security update regardless of `RC4DefaultDisablementPhase`
-- Events 201-203: Audit warnings (RC4 requested for default accounts)
-- Events 206-208: Enforcement blocks (RC4 blocked in Enforcement mode)
+- Events 201-203: Warnings (RC4 requested for default accounts)
+- Events 206-208: Enforcement blocks (RC4 blocked by enforcement)
 
 ### Missing AES Keys (v2.3.0+, improved in v4.4.0)
 
@@ -322,7 +320,7 @@ Detected via two paths in the standard scan (no `-DeepScan` needed):
 ### Trusts (Post-November 2022 Logic)
 - **AES Default (not set)** - Trusts with no msDS-SupportedEncryptionTypes (✓ secure)
 - **AES Explicit** - Trusts with AES explicitly configured (✓ secure)
-- **RC4 Risk** - Trusts with RC4 enabled (⚠ remove before July 2026)
+- **RC4 Risk** - Trusts with RC4 enabled (⚠ remove — RC4 enforcement is active)
 - **DES Risk** - Trusts with DES enabled (🔴 critical)
 
 ### Event Logs (Most Important!)
@@ -336,7 +334,9 @@ Every finding includes copy-paste PowerShell commands to fix the issue, includin
 
 ---
 
-## 🚀 Migration Path (Preparing for July 2026)
+## 🚀 Remediation Path (Enforcement Active Since July 2026)
+
+RC4 enforcement is already active. Use these phases to find and remediate remaining RC4/DES dependencies. If something broke, identify it via Security event 4769 + KDCSVC events 203/204/208/209 + the assessment, then start with Phase 1.
 
 ### Phase 1: Discovery (DCs, trusts, service accounts, logs)
 ```powershell
@@ -347,7 +347,7 @@ Focus on the highest-risk items first: DCs, trusts, KRBTGT, service accounts, KD
 ### Phase 2: Remediate (high-risk items)
 Follow the inline fix commands shown with every finding:
 - `Set-ADComputer` / `Set-ADUser` for DC and service account encryption types
-- `Set-ItemProperty` for KDC registry keys (`RC4DefaultDisablementPhase`)
+- `Set-ItemProperty` for KDC registry keys (e.g. `DefaultDomainSupportedEncTypes`; `RC4DefaultDisablementPhase` only on DCs without the July 2026+ update)
 - `Set-ADAccountPassword` + `klist purge` for accounts that may lack AES keys (migrated or pre-DFL-2008 password — a single reset generates AES keys on DFL ≥ 2008)
 
 ### Phase 3: Validate
@@ -538,7 +538,7 @@ Invoke-RC4AssessmentComparison -BaselineFile old.json -CurrentFile new.json -Sho
 3. **Enable parallel processing** - Use `-Parallel` with PowerShell 7+ for faster forest assessments
 4. **Monitor for 7+ days** - Use `-EventLogHours 168` to capture weekly activity patterns
 5. **Track progress with Compare-Assessments** - Export baseline, remediate, export again, then compare
-6. **Deploy January 2026 updates** - Set `RC4DefaultDisablementPhase = 1` on all DCs (administrative checkpoint before enforcement)
+6. **Keep DCs fully patched** - Enforcement is the only supported mode since the July 2026 update; `RC4DefaultDisablementPhase` is only relevant on DCs without that update (verify against current Microsoft guidance, KB5073381)
 7. **Export results** - Keep historical data for compliance/auditing (saved to `.\Exports` folder)
 8. **Include guidance** - `-IncludeGuidance` shows audit setup, SIEM queries, KRBTGT rotation, July 2026 timeline
 9. **Use -Server for child domains** - Specify a known DC when auto-discovery fails

@@ -1880,15 +1880,15 @@ Describe 'Overall Assessment Scoring Logic' {
         $status | Should -Be "CRITICAL"
     }
 
-    It 'Returns WARNING when RC4DefaultDisablementPhase is not set' {
+    It 'Does not warn when RC4DefaultDisablementPhase is not set (expected on updated DCs)' {
         $criticalIssues = 0
         $warnings = 0
         $regResult = @{ RC4DefaultDisablementPhase = @{ Status = 'NOT SET' } }
 
-        if ($regResult.RC4DefaultDisablementPhase.Status -eq 'NOT SET') { $warnings++ }
+        if ($regResult.RC4DefaultDisablementPhase.Status -eq 'WARNING') { $warnings++ }
 
         $status = if ($criticalIssues -gt 0) { "CRITICAL" } elseif ($warnings -gt 0) { "WARNING" } else { "OK" }
-        $status | Should -Be "WARNING"
+        $status | Should -Be "OK"
     }
 
     It 'Returns WARNING when RC4 exception accounts exist (0x1C)' {

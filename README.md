@@ -7,17 +7,21 @@
 
 > **📌 Note:** Legacy v1.0 files are archived in the [`archive/`](archive/) folder for reference. For migration from standalone scripts to the module, see [Migrating from v2.x](#migrating-from-v2x-standalone-scripts).
 
-A PowerShell module for assessing DES and RC4 Kerberos encryption usage in Active Directory. Scans DC encryption, trusts, KRBTGT, service accounts (SPN/gMSA/sMSA/dMSA), KDC registry keys, KDCSVC events 201–209 (CVE-2026-20833), and Security event logs (4768/4769) for actual RC4/DES ticket usage — with AES/RC4 correlation to detect accounts needing password reset, inline remediation commands, forest-wide scanning, assessment comparison, and a full reference manual. Built for the **July 2026 RC4 removal deadline**.
+A PowerShell module for assessing DES and RC4 Kerberos encryption usage in Active Directory. Scans DC encryption, trusts, KRBTGT, service accounts (SPN/gMSA/sMSA/dMSA), KDC registry keys, KDCSVC events 201–209 (CVE-2026-20833), and Security event logs (4768/4769) for actual RC4/DES ticket usage — with AES/RC4 correlation to detect accounts needing password reset, inline remediation commands, forest-wide scanning, assessment comparison, and a full reference manual. Built for Microsoft's RC4 deprecation rollout (CVE-2026-20833, enforcement since July 2026).
 
 ## Why This Toolkit?
 
-Microsoft will **completely remove RC4 from the Kerberos KDC path in July 2026**. After that date, only accounts with _explicit_ RC4 in `msDS-SupportedEncryptionTypes` will work with RC4. Everything else gets blocked.
+Microsoft is removing RC4 from the Kerberos KDC path in phases (CVE-2026-20833): audit mode from **January 2026**, enforcement with manual rollback from **April 2026**, and enforcement as the only supported mode from the **July 2026** security update. Since then, domain controllers with current updates block RC4 for service-ticket issuance by default; only accounts (or a domain default) with _explicit_ RC4 in `msDS-SupportedEncryptionTypes` / `DefaultDomainSupportedEncTypes` still work with RC4. Windows Server 2025 additionally never issues RC4 TGTs.
+
+> **Verify against current Microsoft guidance** ([KB5073381](https://support.microsoft.com/en-us/topic/1ebcda33-720a-4da8-93c1-b0496e1910dc), [Windows message center](https://learn.microsoft.com/en-us/windows/release-health/windows-message-center)) — Microsoft has adjusted this timeline before, and registry opt-outs such as `RC4DefaultDisablementPhase` may no longer be honored on fully updated DCs.
+
+The assessment is useful independent of any date: it finds every DES/RC4 dependency in your forest so you can remove it deliberately instead of discovering it through failed authentications.
 
 This toolkit helps you:
 - **Discover** all RC4/DES usage across your forest in minutes (not hours)
 - **Get fix commands** shown inline with every finding — copy-paste ready
 - **Track progress** by comparing assessments over time
-- **Prepare** for the January 2026 and July 2026 milestones
+- **Find and fix** remaining RC4/DES dependencies now that enforcement is active
 
 ## Key Features
 
@@ -164,7 +168,7 @@ KRBTGT & Service Account Encryption Assessment
 KDC Registry Configuration Assessment
 ────────────────────────────────────────────────────────────────
 ⓘ  DefaultDomainSupportedEncTypes: Not set (uses OS defaults)
-✓ RC4DefaultDisablementPhase = 1 (Audit mode active)
+ⓘ  RC4DefaultDisablementPhase registry key is not set (expected: enforcement is the default)
 ✓ No GPO-vs-AD etype drift detected -- all DCs consistent
 
 KRBTGT & ACCOUNT ENCRYPTION SUMMARY
@@ -312,7 +316,7 @@ flowchart TD
 
     P2["Phase 2: Remediate\n(high-risk items first)"]
     P2 --> P2a["Set-ADComputer for DCs"]
-    P2 --> P2b["Set RC4DefaultDisablementPhase"]
+    P2 --> P2b["Fix KDC settings / explicit etypes"]
     P2 --> P2c["Reset service account passwords"]
     P2 --> P2d["klist purge after changes"]
 
@@ -336,8 +340,10 @@ flowchart TD
     Compare2 --> Check2{"All clean?"}
 
     Check2 -- "No" --> P5
-    Check2 -- "Yes" --> Done(["Ready for July 2026"])
+    Check2 -- "Yes" --> Done(["No remaining RC4/DES dependencies"])
 ```
+
+    > Enforcement is already active, so use this workflow to **find and remediate remaining RC4/DES dependencies**. If something broke, start with Phase 1 and use `-AnalyzeEventLogs` (Security 4769 plus KDCSVC 203/204/208/209) to identify the affected accounts.
 
 | Phase | Command | Focus |
 |-------|---------|-------|
@@ -348,30 +354,34 @@ flowchart TD
 | **5 — Final Remediate** | Password resets for remaining missing-AES accounts | Bulk cleanup of normal accounts |
 | **6 — Final Validate** | `Invoke-RC4AssessmentComparison -BaselineFile before.json -CurrentFile after.json -ShowDetails` | Confirm everything is clean |
 
-## July 2026 RC4 Removal Timeline
+## RC4 Enforcement Timeline (CVE-2026-20833)
 
 | Date | Milestone | Action |
 |------|-----------|--------|
 | **Nov 2022** | Post-OOB updates change trust/computer defaults to AES | Trusts with unset `msDS-SupportedEncryptionTypes` now default to AES |
-| **Jan 2026** | Security updates add `RC4DefaultDisablementPhase` registry key (CVE-2026-20833) | Set to `1` to enable KDCSVC audit events 201-209, monitor, then set to `2` for Enforcement |
-| **Apr 2026** | Enforcement phase — `DefaultDomainSupportedEncTypes` defaults to AES-only (0x18) | Manual rollback still possible; `RC4DefaultDisablementPhase` can be set back to `1` for Audit |
-| **Jul 2026** | Full enforcement — `RC4DefaultDisablementPhase` registry key removed | Only accounts with _explicit_ RC4 in `msDS-SupportedEncryptionTypes` will work |
+| **Jan 13, 2026** | Initial Deployment (audit) phase — security updates (KB5073381) add `RC4DefaultDisablementPhase` registry key (default `1` = warn-only) and KDCSVC events 201-209 | Audit phase; the key could be set to `2` to enforce early |
+| **Apr 14, 2026** | `DefaultDomainSupportedEncTypes` default becomes AES-SHA1 only (0x18) | Manual rollback was still possible: `RC4DefaultDisablementPhase` could be set back to `1` for Audit |
+| **Jul 2026** (confirmed by the Jul 14, 2026 update) | Enforcement is the **only supported mode** — `RC4DefaultDisablementPhase` is no longer read (removed) | RC4 is blocked by default for service-ticket (TGS) issuance on updated DCs; only accounts with _explicit_ RC4 in `msDS-SupportedEncryptionTypes`, or a `DefaultDomainSupportedEncTypes` value on the DC, still get RC4 |
 
-> **Windows Server 2025 Note:** Server 2025 DCs (Kerb3961 library) will **not** issue RC4-encrypted TGTs in any mode — this is by-design since RTM, separate from the enforcement timeline above. A client that only supports RC4 will not receive a TGT from a Server 2025 DC, even before April 2026. Ensure all service accounts support AES before promoting a Server 2025 DC. See [FAQ](docs/FAQ_EN.md#what-changes-with-windows-server-2025-domain-controllers-kerb3961) for details.
+> **Verify against current Microsoft guidance** ([KB5073381](https://support.microsoft.com/topic/1ebcda33-720a-4da8-93c1-b0496e1910dc)) — the details above can change with later updates.
+
+> **Windows Server 2025 Note:** Server 2025 DCs (Kerb3961 library) do **not** issue RC4-encrypted TGTs in any mode — this is by-design since RTM, independent of the enforcement phases above. A client that only supports RC4 will not receive a TGT from a Server 2025 DC. Ensure all service accounts support AES before promoting a Server 2025 DC. See [FAQ](docs/FAQ_EN.md#what-changes-with-windows-server-2025-domain-controllers-kerb3961) for details.
 
 ### The Three Criteria for Impact (Emergency Triage)
 
 A service ticket request will **only** break if **all three** criteria are met simultaneously:
 
-1. **Enforcement mode is active** — April 2026+ update installed, DC not set to Audit mode
+1. **Enforcement mode is active** — the DC has the April 2026+ update (enforcement is the only supported mode since the July 2026 update; on DCs without the July update, the DC must not be set to Audit mode)
 2. **Target account has no explicit `msDS-SupportedEncryptionTypes`** — attribute is `0` or undefined
 3. **`DefaultDomainSupportedEncTypes` not defined on the KDC** — no admin override in place
 
 If **any one** is not met, the request is unaffected. **To restore service in an emergency: break one of the three.**
 
-> **Note:** KDCSVC events 201–209 are generated **only for service ticket (TGS) requests**, not for TGT requests. TGT-level failures (e.g., Server 2025 DC refusing RC4 TGTs) produce no KDCSVC events — check Security event 4768 instead.
+> **Note:** KDCSVC events 201–209 are generated **only for service ticket (TGS) requests**, not for TGT requests. Security events 4768 (AS/TGT) and 4769 (TGS) are separate audit events. TGT-level failures (e.g., Server 2025 DC refusing RC4 TGTs) produce no KDCSVC events — check Security event 4768 instead.
 
 ### `RC4DefaultDisablementPhase` Registry Reference
+
+> **Legacy value:** On DCs with the July 2026+ update, enforcement is the only supported mode and `RC4DefaultDisablementPhase` is no longer read — the values below apply only to DCs **without** that update. Verify against current Microsoft guidance ([KB5073381](https://support.microsoft.com/topic/1ebcda33-720a-4da8-93c1-b0496e1910dc)).
 
 **Registry path (on each DC):**
 
@@ -385,10 +395,10 @@ Value: RC4DefaultDisablementPhase (REG_DWORD)
 | **0** | Rollback (silent) | RC4 allowed for all accounts. No KDCSVC events. Use for emergency rollback without event-log volume. |
 | **1** | Rollback (audit) | RC4 allowed. KDCSVC events 201/202 and 206/207 logged per RC4 request. Same ticket-issuance behaviour as `0`, but with per-request audit events. |
 | **2** | Enforcement | `DefaultDomainSupportedEncTypes` internally defaults to `0x18` (AES-only), RC4 blocked for accounts without explicit `msDS-SupportedEncryptionTypes` |
-| Not set | Enforcement (implicit) | After KB5078763 (April 2026), `not set` equals enforcement — operationally identical to `2` |
+| Not set | Enforcement (implicit) | After KB5078763 (April 2026), `not set` equals enforcement — operationally identical to `2`. With the July 2026+ update the value is ignored altogether. |
 
 ```powershell
-# Enable Audit mode on a DC (recommended before April 2026):
+# Enable Audit mode on a DC without the July 2026+ update (value is ignored on updated DCs):
 $path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Kerberos\Parameters'
 if (-not (Test-Path $path)) { New-Item -Path $path -Force }
 Set-ItemProperty -Path $path -Name 'RC4DefaultDisablementPhase' -Value 1 -Type DWord
@@ -414,14 +424,14 @@ Account has msDS-SupportedEncryptionTypes set?
 └── NO  → KDC uses DefaultDomainSupportedEncTypes
           ├── Before April 2026: 0x27 (DES+RC4+AES256-SK) → RC4 allowed
           ├── After April 2026:  0x18 (AES-only) → RC4 blocked
-          └── RC4DefaultDisablementPhase=2: 0x18 (same as April)
+          └── RC4DefaultDisablementPhase=2: 0x18 (same as April; value ignored since July 2026)
 ```
 
 | Phase | `DefaultDomainSupportedEncTypes` | `msDS-SupportedEncryptionTypes = 0x1C` |
 |-------|--------------------------------|---------------------------------------|
 | Before April 2026 | `0x27` (incl. RC4) | Account uses `0x1C` (RC4+AES) |
 | After April 2026 | `0x18` (AES-only) | Account **still uses `0x1C`** — per-account value always takes precedence |
-| After July 2026 | `0x18` (permanent) | Account **still uses `0x1C`** — exceptions continue to work |
+| Since July 2026 | `0x18` (permanent) | Account **still uses `0x1C`** — exceptions continue to work |
 
 > **Warning: Never set `DefaultDomainSupportedEncTypes` to `0x1C` domain-wide.** This enables RC4 for _all_ accounts without explicit encryption types, making every account vulnerable to [CVE-2026-20833](https://support.microsoft.com/topic/1ebcda33-720a-4da8-93c1-b0496e1910dc). Use per-account `msDS-SupportedEncryptionTypes = 0x1C` exceptions instead.
 
@@ -431,7 +441,7 @@ Account has msDS-SupportedEncryptionTypes set?
 
 ### Production vs. Test/QA Deployment Guide
 
-**Production (before April 2026):**
+**Production (DCs without the July 2026+ update — historical):**
 
 ```powershell
 # Audit-only — RC4 continues to work, KDCSVC events 201-209 are logged
@@ -440,7 +450,7 @@ if (-not (Test-Path $path)) { New-Item -Path $path -Force }
 Set-ItemProperty -Path $path -Name 'RC4DefaultDisablementPhase' -Value 1 -Type DWord
 ```
 
-**Test/QA (enforce AES-only now, without waiting for April patch):**
+**Test/QA (enforce AES-only on DCs without the July 2026+ update; value ignored on updated DCs):**
 
 ```powershell
 # Enforcement — RC4 blocked for accounts without explicit 0x1C exception
@@ -461,7 +471,7 @@ The GPO **"Network security: Configure encryption types allowed for Kerberos"** 
 |----------|-----|---------|----------------|
 | DES_CBC_CRC | `0x01` | 1 | **Do not enable** |
 | DES_CBC_MD5 | `0x02` | 2 | **Do not enable** |
-| RC4_HMAC_MD5 | `0x04` | 4 | **Do not enable** — RC4 blocked by default after April 2026 (per-account `0x1C` exceptions still work) |
+| RC4_HMAC_MD5 | `0x04` | 4 | **Do not enable** — RC4 blocked by default since April 2026 / enforced since July 2026 (per-account `0x1C` exceptions still work) |
 | AES128_HMAC_SHA1 | `0x08` | 8 | ✅ Enable |
 | AES256_HMAC_SHA1 | `0x10` | 16 | ✅ Enable |
 | Future encryption types | `0x80000000` | 2147483648 | ✅ Enable (CIS Benchmark) |
@@ -472,14 +482,14 @@ This GPO **writes** `msDS-SupportedEncryptionTypes` to each computer object in A
 
 > **Source:** [Network security: Configure encryption types allowed for Kerberos](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/network-security-configure-encryption-types-allowed-for-kerberos)
 
-### What Happens After July 2026
+### What Changed with July 2026 Enforcement
 
 - Accounts **without** `msDS-SupportedEncryptionTypes` set → use AES (secure, no action needed)
 - Accounts with AES in `msDS-SupportedEncryptionTypes` → use AES (secure)
 - Accounts with **explicit RC4** (`0x4` bit) in `msDS-SupportedEncryptionTypes` → still allowed (exception)
-- Accounts relying on default/legacy RC4 fallback → **blocked**
+- Accounts relying on default/legacy RC4 fallback → **blocked** (service-ticket/TGS issuance)
 
-> **Recovery after July 2026:** The `RC4DefaultDisablementPhase` registry key is removed, so Audit mode rollback is no longer possible. However, two escape hatches remain: (a) set `msDS-SupportedEncryptionTypes` explicitly on the affected account (e.g., `0x1C`), or (b) set `DefaultDomainSupportedEncTypes` on the DC to include RC4 (INSECURE — emergency only).
+> **Recovery now that enforcement is active:** The `RC4DefaultDisablementPhase` registry key is no longer read, so Audit mode rollback is no longer possible. However, two escape hatches remain (Microsoft honors explicitly set admin configuration): (a) set `msDS-SupportedEncryptionTypes` explicitly on the affected account (e.g., `0x1C`), or (b) set `DefaultDomainSupportedEncTypes` on the DC to include RC4 (INSECURE — emergency only). Verify against current Microsoft guidance ([KB5073381](https://support.microsoft.com/topic/1ebcda33-720a-4da8-93c1-b0496e1910dc)).
 
 ### `msDS-SupportedEncryptionTypes` Reference
 
@@ -506,7 +516,7 @@ This GPO **writes** `msDS-SupportedEncryptionTypes` to each computer object in A
 
 ### Explicit RC4 Exception (Last Resort)
 
-If a service absolutely cannot use AES after April/July 2026 (per [CVE-2026-20833 guidance](https://support.microsoft.com/topic/1ebcda33-720a-4da8-93c1-b0496e1910dc)):
+If a service absolutely cannot use AES (enforcement has been active since April/July 2026, per [CVE-2026-20833 guidance](https://support.microsoft.com/topic/1ebcda33-720a-4da8-93c1-b0496e1910dc)):
 
 ```powershell
 # Per-account exception (recommended):
@@ -530,7 +540,7 @@ Document all exceptions and plan vendor upgrades.
 
 > **FAQ: Does the KDC also need RC4 enabled to issue RC4 tickets for excepted accounts?**
 >
-> **No.** The RC4 code path is **not removed** from the KDC after July 2026 — it remains fully functional.
+> **No.** The RC4 code path is **not removed** from the KDC by the July 2026 enforcement — it remains fully functional.
 > The enforcement is a _policy_ decision, not a code removal. When the KDC processes a ticket request,
 > it checks the target account's `msDS-SupportedEncryptionTypes`:
 >
@@ -557,20 +567,20 @@ This toolkit implements the full [CVE-2026-20833 deployment guidance](https://su
 | KB Article Requirement | Toolkit Coverage |
 |---|---|
 | **KDCSVC events 201-209** (System log) | `Get-KdcSvcEventAssessment` scans all DCs, reports per-event breakdown with descriptions |
-| **RC4DefaultDisablementPhase = 0** (not active) | Detected as WARNING with phased remediation steps |
-| **RC4DefaultDisablementPhase = 1** (Audit mode) | Detected as OK — correct intermediate step, no false alarm |
+| **RC4DefaultDisablementPhase = 0** (not active) | Detected as WARNING with phased remediation steps (DCs without the July 2026+ update) |
+| **RC4DefaultDisablementPhase = 1** (Audit mode) | Detected as OK — correct intermediate step, no false alarm (DCs without the July 2026+ update) |
 | **RC4DefaultDisablementPhase = 2** (Enforcement) | Detected as OK — fully protected |
 | **RC4DefaultDisablementPhase not set** | WARNING with Step 1–4 phased workflow |
 | **January 2026 Initial Deployment** | Timeline in guidance + recommendations |
 | **April 2026 Enforcement Phase** | Timeline + `DefaultDomainSupportedEncTypes` defaults to AES-only (0x18) |
-| **July 2026 Full Enforcement** | Timeline + `RC4DefaultDisablementPhase` removed |
+| **July 2026 Full Enforcement** | Timeline + `RC4DefaultDisablementPhase` no longer read |
 | **Explicit RC4 exception (`0x1C`)** | Default fix commands use `0x18` (AES-only); `0x1C` only as documented fallback for legacy apps |
 | **RC4 exception accounts detected** | Accounts with explicit RC4+AES (`0x1C`) flagged as WARNING with recommendation to remove RC4 |
 | **Domain-wide fallback (`0x1C` on DCs)** | Documented as last resort with CVE-2026-20833 vulnerability warning |
 | **Event 205** (insecure `DefaultDomainSupportedEncTypes`) | Registry check detects RC4 in `DefaultDomainSupportedEncTypes` |
 | **Events 206-208** (Enforcement blocking) | Detected with recommendation to migrate to AES (0x18) or add per-account `0x1C` exception as last resort |
 | **GPO-vs-AD etype drift** | GPO `SupportedEncryptionTypes` registry value compared against `msDS-SupportedEncryptionTypes` AD attribute per DC — detects pending KDC restarts or manual overrides |
-| **Installing updates alone doesn't fix CVE** | Recommendations explicitly guide to enable Enforcement (value 2) |
+| **Installing updates alone doesn't fix CVE** | Recommendations explicitly guide to enable Enforcement (value 2) on DCs without the July 2026+ update |
 
 ### KDCSVC Event Reference (System Log, Provider: KDCSVC)
 
@@ -588,11 +598,11 @@ These events are logged on Windows Server 2012+ domain controllers after install
 | **208** | Direct | Client **explicitly requested RC4**, and it was rejected | Enforcement |
 | **209** | Direct | Ticket **cannot be issued** because RC4 is **no longer allowed by policy** | Enforcement |
 
-> **Audit events (201–205):** Logged by the January 2026+ security update regardless of `RC4DefaultDisablementPhase`. Setting the phase to `1` is **not required** to see these events — they appear whenever the KDC detects RC4-related issues. These are warnings — no tickets are blocked yet. Use them to discover RC4 dependencies before enabling Enforcement.
+> **Audit events (201–205):** Logged by the January 2026+ security update regardless of `RC4DefaultDisablementPhase`. Setting the phase to `1` was **not required** to see these events — they appear whenever the KDC detects RC4-related issues. These flag RC4 dependencies — use them to find and remediate remaining RC4 dependencies.
 >
-> **Enforcement events (206–209):** Logged when `RC4DefaultDisablementPhase = 2` or after the April/July 2026 updates. These indicate **active blocking** — affected accounts need migration to AES (`0x18`) or explicit RC4 exception (`0x1C`) as last resort.
+> **Enforcement events (206–209):** Logged when RC4 is actively blocked (`RC4DefaultDisablementPhase = 2` on DCs without the July 2026+ update, or on any DC with the July 2026+ update). These indicate **active blocking** — affected accounts need migration to AES (`0x18`) or explicit RC4 exception (`0x1C`) as last resort.
 >
-> **What does `RC4DefaultDisablementPhase = 1` do then?** It does **not** gate audit event logging — those are generated by the security update itself. Setting the value to `1` serves as an **administrative checkpoint**: it documents that the environment has been reviewed and is being prepared for enforcement. Microsoft's [KB5073381](https://support.microsoft.com/topic/1ebcda33-720a-4da8-93c1-b0496e1910dc) recommends it as the intermediate step in a phased deployment (0 → 1 → 2). The only value that changes KDC behaviour is **`2`** (Enforcement), which causes the KDC to default `DefaultDomainSupportedEncTypes` to AES-only (`0x18`).
+> **What did `RC4DefaultDisablementPhase = 1` do?** It did **not** gate audit event logging — those are generated by the security update itself. Setting the value to `1` served as an **administrative checkpoint** in the phased deployment (0 → 1 → 2) recommended by Microsoft's [KB5073381](https://support.microsoft.com/topic/1ebcda33-720a-4da8-93c1-b0496e1910dc). The only value that changed KDC behaviour was **`2`** (Enforcement), which caused the KDC to default `DefaultDomainSupportedEncTypes` to AES-only (`0x18`). With the July 2026+ update the value is no longer read at all.
 >
 > **Source:** [KB5073381 — How to manage Kerberos KDC usage of RC4 for service account ticket issuance (CVE-2026-20833)](https://support.microsoft.com/help/5073381)
 
@@ -912,7 +922,7 @@ The account `tim` was detected by **Path A** (explicit non-AES encryption) — n
 
 This account has AES keys available (confirmed by the event log). It is not flagged as "Missing AES Keys", but it **is** flagged by the DES-enabled and RC4-exception checks because it still has insecure encryption types configured.
 
-> **Tip:** Remove the DES and RC4 bits to prepare for July 2026:
+> **Tip:** Remove the DES and RC4 bits so the account no longer depends on legacy encryption:
 > ```powershell
 > Set-ADUser '<AccountName>' -Replace @{'msDS-SupportedEncryptionTypes'=0x18}
 > # For gMSA/sMSA/dMSA use Set-ADServiceAccount instead of Set-ADUser
@@ -941,7 +951,7 @@ Security events 4768 (TGT request) and 4769 (service ticket request) contain `Ti
 | `0x3` | 3 | DES-CBC-MD5 | **Insecure** — disabled since Win 7 / Server 2008 R2 |
 | `0x11` | 17 | AES128-CTS-HMAC-SHA1-96 | Secure (since Server 2008 / Vista) |
 | `0x12` | 18 | AES256-CTS-HMAC-SHA1-96 | **Recommended** — strongest standard type |
-| `0x17` | 23 | RC4-HMAC | **Weak** — blocked after July 2026 (without explicit exception) |
+| `0x17` | 23 | RC4-HMAC | **Weak** — blocked for service tickets since July 2026 (without explicit exception) |
 | `0x18` | 24 | RC4-HMAC-EXP | **Insecure** — export-grade RC4 |
 | `0xFFFFFFFF` | — | (none) | Failure event — no ticket issued |
 
@@ -1006,7 +1016,7 @@ Track remediation progress by comparing two exported JSON files:
 Invoke-RC4AssessmentComparison -BaselineFile week1.json -CurrentFile week2.json -ShowDetails
 ```
 
-**Example: Before and after setting `RC4DefaultDisablementPhase = 1`:**
+**Example: Before and after setting `RC4DefaultDisablementPhase = 1` (on a DC without the July 2026+ update):**
 
 <details>
 <summary>Click to expand comparison screenshot</summary>

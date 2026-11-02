@@ -49,6 +49,17 @@ Key conventions:
 - Build config: `build.yaml`
 - Dependencies already resolved in `output/RequiredModules/` — skip `-ResolveDependency`
 
+## Release Process
+
+- Push to `main` (no tag) publishes a **preview** (e.g. `5.1.1-preview0001`); a tag `vX.Y.Z`
+  (no hyphen) publishes the **stable** release via Azure DevOps -> PowerShell Gallery.
+- Standard: push `main`, wait for the preview pipeline, then promote with the GitHub workflow
+  "Promote Pre-release to Stable" (`promote-release.yml`, 7-day bake, no open bugs).
+  Hotfix alternative: tag the previewed commit manually and push the tag.
+- NEVER push `main` and the release tag at the same time (duplicate run fails with 409).
+- Only push when the user explicitly asks. Test with `build.ps1 -Tasks build,test` (detached).
+- Details: `.memory-bank/release-process.md`.
+
 ## Available CLI Tools
 
 - **GitHub CLI (`gh`)**: Always available on this machine. Use `gh` for creating PRs,

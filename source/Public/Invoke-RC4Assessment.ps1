@@ -477,7 +477,7 @@ try {
                 Message = "[$($results.Domain)] $($results.Accounts.TotalRC4Exception) account(s) have explicit RC4 exception (0x1C) - review and remove RC4 when possible: $excNames"
                 Fix     = @(
                     "# These accounts explicitly allow RC4 (msDS-SupportedEncryptionTypes includes 0x4 + AES)"
-                    "# After July 2026 they will be the only accounts still able to obtain RC4 tickets"
+                    "# Since the July 2026 enforcement they are the only accounts still able to obtain RC4 service tickets"
                     "# To harden: remove RC4 and set AES-only:"
                     "Set-ADUser '<AccountName>' -Replace @{'msDS-SupportedEncryptionTypes'=0x18}"
                     "# For gMSA/sMSA/dMSA use Set-ADServiceAccount instead of Set-ADUser"
@@ -644,28 +644,18 @@ try {
                 )
             }
         }
-        if ($results.KdcRegistry.RC4DefaultDisablementPhase.Status -in @("NOT SET", "WARNING")) {
+        # Only the legacy rollback value (0) is flagged; 'not set' is the expected state on updated DCs
+        if ($results.KdcRegistry.RC4DefaultDisablementPhase.Status -eq "WARNING") {
             $warnings++
-            $currentPhase = $results.KdcRegistry.RC4DefaultDisablementPhase.Value
-            $phaseMsg = if ($results.KdcRegistry.RC4DefaultDisablementPhase.Status -eq "NOT SET") {
-                "RC4DefaultDisablementPhase not set"
-            }
-            elseif ($currentPhase -eq 0) {
-                "RC4DefaultDisablementPhase = 0 (not active)"
-            }
-            else {
-                "RC4DefaultDisablementPhase = $currentPhase"
-            }
-
             $results.Recommendations += @{
                 Level   = "WARNING"
-                Message = "[$($results.Domain)] $phaseMsg"
+                Message = "[$($results.Domain)] RC4DefaultDisablementPhase = 0 (legacy rollback value; ignored on DCs with the July 2026+ update)"
                 Fix     = @(
-                    "# Step 1: Deploy January 2026+ security updates on all DCs"
-                    "# Step 2: Set RC4DefaultDisablementPhase to 1 (administrative checkpoint before enforcement):"
-                    "Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\Kdc' -Name 'RC4DefaultDisablementPhase' -Value 1 -Type DWord"
-                    "# Step 3: Monitor KDCSVC events 201-209 (logged automatically after installing the security update)"
-                    "# Step 4: When audit events are clear, enable Enforcement mode (value 2)"
+                    "# Step 1: Make sure all DCs have the July 2026 (or later) security update - then this key is no longer read"
+                    "# Step 2: Remove the stale value on each DC:"
+                    "Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Kerberos\Parameters' -Name 'RC4DefaultDisablementPhase'"
+                    "# Step 3: For services that still need RC4, set msDS-SupportedEncryptionTypes explicitly on the ACCOUNT (0x1C) - then migrate them to AES (0x18)"
+                    "# Verify against current Microsoft guidance (KB5073381)"
                 )
             }
         }
@@ -755,7 +745,7 @@ try {
         Show-ManualValidationGuidance
     }
     else {
-        Write-Host "`n  $([System.Char]::ConvertFromUtf32(0x1F4A1)) Tip: Use -IncludeGuidance for the full reference manual (audit setup, SIEM queries, KRBTGT rotation, July 2026 timeline)." -ForegroundColor Cyan
+        Write-Host "`n  $([System.Char]::ConvertFromUtf32(0x1F4A1)) Tip: Use -IncludeGuidance for the full reference manual (audit setup, SIEM queries, KRBTGT rotation, Microsoft RC4 timeline)." -ForegroundColor Cyan
     }
 
     # 8. Export Results (if requested)

@@ -439,9 +439,9 @@
         }
 
         if ($forestResults.Warnings -gt 0) {
-            Write-Host "  $([char]0x2022) WARNING: Plan RC4 removal before July 2026 deadline" -ForegroundColor Yellow
+            Write-Host "  $([char]0x2022) WARNING: Remove remaining RC4 dependencies (Microsoft RC4 enforcement is active since July 2026)" -ForegroundColor Yellow
             Write-Host "  $([char]0x2022) Review each domain's event logs to identify RC4 usage patterns" -ForegroundColor Yellow
-            Write-Host "  $([char]0x2022) Deploy January 2026+ updates and set RC4DefaultDisablementPhase = 1 on all DCs" -ForegroundColor Yellow
+            Write-Host "  $([char]0x2022) Make sure all DCs have the July 2026+ updates; use explicit msDS-SupportedEncryptionTypes only for temporary exceptions" -ForegroundColor Yellow
         }
 
         Write-Host "`n  Next Steps:" -ForegroundColor Cyan
@@ -450,7 +450,7 @@
         Write-Host "  3. Set up continuous monitoring with -AnalyzeEventLogs -EventLogHours 168" -ForegroundColor Gray
     }
     else {
-        Write-Host "`n$([char]0x2713) Forest is ready for RC4 disablement (July 2026)!" -ForegroundColor Green
+        Write-Host "`n$([char]0x2713) Forest shows no RC4/DES findings (Microsoft RC4 enforcement is active since July 2026)!" -ForegroundColor Green
     }
 
     Write-Host "`n$("=" * 80)" -ForegroundColor Cyan

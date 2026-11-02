@@ -304,30 +304,30 @@
             switch ($phase) {
                 0 {
                     $assessment.RC4DefaultDisablementPhase.Status = "WARNING"
-                    Write-Finding -Status "WARNING" -Message "RC4DefaultDisablementPhase = 0 (RC4 disablement NOT active -- rollback state)" `
-                        -Detail "RC4 allowed for all accounts. Set to 1 (audit) to log KDCSVC events 201-209, then 2 for Enforcement. Restart-Service Kdc required after change."
+                    Write-Finding -Status "WARNING" -Message "RC4DefaultDisablementPhase = 0 (legacy rollback value -- RC4 disablement not active on DCs without the July 2026 update)" `
+                        -Detail "Only honored on DCs WITHOUT the July 2026 (or later) security update. On updated DCs the key is no longer read and RC4 is blocked by default for service tickets. If specific accounts still need RC4, set msDS-SupportedEncryptionTypes explicitly on them (or DefaultDomainSupportedEncTypes on the DC) and remove this stale value. Verify against current Microsoft guidance (KB5073381)."
                 }
                 1 {
                     $assessment.RC4DefaultDisablementPhase.Status = "OK"
-                    Write-Finding -Status "OK" -Message "RC4DefaultDisablementPhase = 1 (Audit checkpoint active)" `
-                        -Detail "RC4 still allowed. KDCSVC events 201/202 and 206/207 logged per RC4 request. Same ticket-issuance behaviour as 0, but with per-request audit events. When no events remain, set to 2 for Enforcement. Restart-Service Kdc required after change."
+                    Write-Finding -Status "OK" -Message "RC4DefaultDisablementPhase = 1 (legacy audit checkpoint)" `
+                        -Detail "Only honored on DCs WITHOUT the July 2026 (or later) security update, where KDCSVC events 201/202 and 206/207 are logged per RC4 request. On updated DCs the key is no longer read (enforcement is the default) and this value can be removed."
                 }
                 2 {
                     $assessment.RC4DefaultDisablementPhase.Status = "OK"
-                    Write-Finding -Status "OK" -Message "RC4DefaultDisablementPhase = 2 (Enforcement mode active)" `
-                        -Detail "RC4 is blocked for accounts without explicit RC4 in msDS-SupportedEncryptionTypes (CVE-2026-20833)"
+                    Write-Finding -Status "OK" -Message "RC4DefaultDisablementPhase = 2 (Enforcement mode)" `
+                        -Detail "RC4 is blocked for accounts without explicit RC4 in msDS-SupportedEncryptionTypes (CVE-2026-20833). On DCs with the July 2026 (or later) update this is the only mode and the key is no longer read."
                 }
                 default {
                     $assessment.RC4DefaultDisablementPhase.Status = "INFO"
                     Write-Finding -Status "INFO" -Message "RC4DefaultDisablementPhase = $phase" `
-                        -Detail "Unexpected value - check Microsoft documentation for current phase definitions"
+                        -Detail "Unexpected value - check Microsoft documentation (KB5073381) for current phase definitions"
                 }
             }
         }
         else {
             $assessment.RC4DefaultDisablementPhase.Status = "NOT SET"
-            Write-Finding -Status "INFO" -Message "RC4DefaultDisablementPhase registry key is not set (implicit enforcement after April 2026 CU)" `
-                -Detail "After KB5078763 (April 2026), 'not set' equals enforcement -- RC4 blocked for accounts without explicit msDS-SupportedEncryptionTypes. Set to 1 to roll back to audit mode (available until July 2026 only). After July 2026, the registry key is removed but two escape hatches remain: (a) set msDS-SupportedEncryptionTypes explicitly on the account, or (b) set DefaultDomainSupportedEncTypes on the DC. Restart-Service Kdc required after change."
+            Write-Finding -Status "INFO" -Message "RC4DefaultDisablementPhase registry key is not set (expected: enforcement is the default)" `
+                -Detail "Since the April 2026 update 'not set' equals enforcement, and since the July 2026 update the key is no longer read at all -- RC4 is blocked for service tickets of accounts without explicit msDS-SupportedEncryptionTypes. Remaining escape hatches: (a) set msDS-SupportedEncryptionTypes explicitly on the account, or (b) set DefaultDomainSupportedEncTypes on the DC. Restart-Service Kdc required after change. Verify against current Microsoft guidance (KB5073381)."
         }
 
         if ($assessment.FailedDCs.Count -gt 0) {

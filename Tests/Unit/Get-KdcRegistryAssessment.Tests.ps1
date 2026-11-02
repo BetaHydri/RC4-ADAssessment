@@ -166,6 +166,35 @@ Describe 'Get-KdcRegistryAssessment' {
         }
     }
 
+    Context 'Legacy RC4DefaultDisablementPhase handling (July 2026+ enforcement)' {
+        BeforeEach {
+            $script:findings = @()
+            Mock -ModuleName 'RC4-ADAssessment' Write-Finding { $script:findings += "$Status|$Message|$Detail" }
+            Mock -ModuleName 'RC4-ADAssessment' Get-ADDomainController {
+                @([PSCustomObject]@{ Name = 'DC01'; HostName = 'dc01.contoso.com'; ComputerObjectDN = 'CN=DC01,OU=Domain Controllers,DC=contoso,DC=com' })
+            }
+        }
+
+        It 'Treats a missing key as expected (INFO, no warning) and says the key is no longer read' {
+            Mock -ModuleName 'RC4-ADAssessment' Invoke-Command {
+                @{ DefaultDomainSupportedEncTypes = $null; RC4DefaultDisablementPhase = $null; GPOSupportedEncryptionTypes = $null }
+            }
+            $result = Get-KdcRegistryAssessment -ServerParams @{}
+            $result.RC4DefaultDisablementPhase.Status | Should -Be 'NOT SET'
+            ($script:findings | Where-Object { $_ -like 'INFO|RC4DefaultDisablementPhase registry key is not set*' }) | Should -Not -BeNullOrEmpty
+            ($script:findings | Where-Object { $_ -like '*no longer read*' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Flags value 0 as WARNING and explains it is ignored on DCs with the July 2026 update' {
+            Mock -ModuleName 'RC4-ADAssessment' Invoke-Command {
+                @{ DefaultDomainSupportedEncTypes = $null; RC4DefaultDisablementPhase = 0; GPOSupportedEncryptionTypes = $null }
+            }
+            $result = Get-KdcRegistryAssessment -ServerParams @{}
+            $result.RC4DefaultDisablementPhase.Status | Should -Be 'WARNING'
+            ($script:findings | Where-Object { $_ -like 'WARNING|RC4DefaultDisablementPhase = 0*July 2026*' }) | Should -Not -BeNullOrEmpty
+        }
+    }
+
     Context 'Etype drift detection - multiple DCs with mixed results' {
         BeforeEach {
             Mock -ModuleName 'RC4-ADAssessment' Get-ADDomainController {

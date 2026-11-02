@@ -30,7 +30,7 @@ CompanyName = 'Community'
 Copyright = '(c) Jan Tiedemann. All rights reserved.'
 
 # Description of the functionality provided by this module
-Description = 'PowerShell toolkit for assessing DES and RC4 Kerberos encryption usage in Active Directory. Discovers RC4/DES dependencies across DC encryption, trusts, KRBTGT, service accounts, KDC registry, KDCSVC events, and Security event logs — with inline remediation commands and assessment comparison for tracking progress toward the July 2026 RC4 removal deadline.'
+Description = 'PowerShell toolkit for assessing DES and RC4 Kerberos encryption usage in Active Directory. Discovers RC4/DES dependencies across DC encryption, trusts, KRBTGT, service accounts, KDC registry, KDCSVC events, and Security event logs — with inline remediation commands and assessment comparison for tracking progress of the RC4 deprecation (CVE-2026-20833, enforcement since July 2026).'
 
 # Minimum version of the PowerShell engine required by this module
 PowerShellVersion = '5.1'

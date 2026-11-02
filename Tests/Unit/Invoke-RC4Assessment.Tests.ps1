@@ -106,4 +106,37 @@ Describe 'Invoke-RC4Assessment' {
         $result | Should -BeOfType [hashtable]
         $result.Accounts | Should -Not -BeNullOrEmpty
     }
+
+    Context 'RC4DefaultDisablementPhase recommendations' {
+        BeforeEach {
+            Mock -ModuleName 'RC4-ADAssessment' Get-KdcSvcEventAssessment { @{ TotalEvents = 0; EventCounts = @{} } }
+            Mock -ModuleName 'RC4-ADAssessment' Get-AuditPolicyCheck { @{ Status = 'OK' } }
+            Mock -ModuleName 'RC4-ADAssessment' Get-EventLogEncryptionAnalysis { @{ TotalEventsAnalyzed = 0; RC4Tickets = 0; DESTickets = 0; AESTickets = 0; RC4Accounts = @(); DESAccounts = @() } }
+        }
+
+        It 'Does not recommend setting the registry key when it is not set (expected on updated DCs)' {
+            Mock -ModuleName 'RC4-ADAssessment' Get-KdcRegistryAssessment {
+                @{
+                    DefaultDomainSupportedEncTypes = @{ Status = 'NOT SET'; Value = $null }
+                    RC4DefaultDisablementPhase     = @{ Status = 'NOT SET'; Value = $null }
+                }
+            }
+            $result = Invoke-RC4Assessment -AnalyzeEventLogs
+            ($result.Recommendations | Where-Object { $_.Message -like '*RC4DefaultDisablementPhase*' }) | Should -BeNullOrEmpty
+            $result.KdcRegistry.RC4DefaultDisablementPhase.Status | Should -Be 'NOT SET'
+        }
+
+        It 'Recommends removing the stale key when the legacy rollback value 0 is present' {
+            Mock -ModuleName 'RC4-ADAssessment' Get-KdcRegistryAssessment {
+                @{
+                    DefaultDomainSupportedEncTypes = @{ Status = 'NOT SET'; Value = $null }
+                    RC4DefaultDisablementPhase     = @{ Status = 'WARNING'; Value = 0 }
+                }
+            }
+            $result = Invoke-RC4Assessment -AnalyzeEventLogs
+            $rec = $result.Recommendations | Where-Object { $_.Message -like '*RC4DefaultDisablementPhase = 0*' }
+            $rec | Should -Not -BeNullOrEmpty
+            ($rec.Fix -join "`n") | Should -Match 'Remove-ItemProperty'
+        }
+    }
 }

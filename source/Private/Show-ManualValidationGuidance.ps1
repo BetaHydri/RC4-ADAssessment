@@ -233,16 +233,17 @@ $([System.Char]::ConvertFromUtf32(0x1F4CB)) RECOMMENDED MANUAL VALIDATION STEPS:
 7. RC4 Disablement Timeline & Registry Keys (CVE-2026-20833)
    $([string]([char]0x2500) * 60)
 
-   $([char]0x26A0) CRITICAL TIMELINE:
+   $([char]0x26A0) CRITICAL TIMELINE (status: enforcement is ACTIVE since the July 2026 update;
+   verify against current Microsoft guidance, KB5073381):
    $([char]0x2022) January 2026: Security updates add RC4DefaultDisablementPhase
      registry key. Audit events (KDCSVC 201-209) logged in System log.
      Set to 2 on all DCs to enable Enforcement mode.
    $([char]0x2022) April 2026: Enforcement phase - DefaultDomainSupportedEncTypes
      defaults to AES-only (0x18). Manual rollback still possible.
    $([char]0x2022) July 2026: Full enforcement - RC4DefaultDisablementPhase
-     registry key removed. RC4 blocked for all accounts without explicit
-     RC4 in msDS-SupportedEncryptionTypes.
-     IMPORTANT: Even after July 2026, two escape hatches remain:
+     registry key removed / no longer read. RC4 blocked for all accounts
+     without explicit RC4 in msDS-SupportedEncryptionTypes.
+     IMPORTANT: Even with full enforcement active, two escape hatches remain:
      (a) Set msDS-SupportedEncryptionTypes explicitly on the affected
          account (e.g. 0x1C for RC4+AES exception).
      (b) Set DefaultDomainSupportedEncTypes on the DC to include RC4
@@ -251,7 +252,8 @@ $([System.Char]::ConvertFromUtf32(0x1F4CB)) RECOMMENDED MANUAL VALIDATION STEPS:
    $([char]0x26A0) THE THREE CRITERIA FOR IMPACT (Emergency Triage):
    A service ticket request will ONLY break if ALL THREE are met:
    1) Enforcement mode is active (April 2026+ update installed, DC not
-      set to Audit mode via RC4DefaultDisablementPhase = 1).
+      set to Audit mode via RC4DefaultDisablementPhase = 1). With the
+      July 2026+ update this is always true: the key is no longer read.
    2) The target service account does NOT have an explicit
       msDS-SupportedEncryptionTypes defined (attribute is 0 or NULL).
    3) The DefaultDomainSupportedEncTypes registry key is NOT defined
@@ -272,6 +274,8 @@ $([System.Char]::ConvertFromUtf32(0x1F4CB)) RECOMMENDED MANUAL VALIDATION STEPS:
       $([char]0x2022) Value = 1: Audit mode only (logs KDCSVC events but allows RC4)
       $([char]0x2022) Value = 2: Enforcement mode (blocks RC4 for default accounts)
       $([char]0x2022) Deploy to ALL Domain Controllers after January 2026 updates
+      $([char]0x2022) LEGACY: values 0/1/2 are only honored on DCs WITHOUT the July 2026
+        (or later) update. On updated DCs the key is no longer read.
       PS> Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\Kdc' `
             -Name 'RC4DefaultDisablementPhase' -Value 2 -Type DWord
 
@@ -292,8 +296,9 @@ $([System.Char]::ConvertFromUtf32(0x1F4CB)) RECOMMENDED MANUAL VALIDATION STEPS:
 
    $([char]0x2022) KDCSVC System Event Log Monitoring:
      Monitor events 201-209 (Provider: KDCSVC) in the System log.
-     These identify accounts and configurations at risk before enabling
-     Enforcement mode.
+     These identify accounts and configurations at risk (warning events
+     201/202/205/206/207) and requests now blocked by Enforcement mode
+     (error events 203/204/208/209).
 
    Reference: https://support.microsoft.com/topic/1ebcda33-720a-4da8-93c1-b0496e1910dc
 
@@ -301,8 +306,8 @@ $([System.Char]::ConvertFromUtf32(0x1F4CB)) RECOMMENDED MANUAL VALIDATION STEPS:
    $([string]([char]0x2500) * 60)
 
    After April 2026 (Enforcement phase), RC4 is blocked for accounts with
-   default encryption configuration. After July 2026, the RC4DefaultDisablementPhase
-   registry key is removed entirely. Use this workflow for exceptions:
+   default encryption configuration. Since the July 2026 update, the RC4DefaultDisablementPhase
+   registry key is no longer read. Use this workflow for exceptions:
 
    a) Step 1: Try AES First
       PS> # Set account to AES-only
