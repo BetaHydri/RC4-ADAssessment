@@ -65,6 +65,7 @@ Describe 'Invoke-RC4Assessment' {
             }
         }
         Mock -ModuleName 'RC4-ADAssessment' Get-ADDomainController { @() }
+        Mock -ModuleName 'RC4-ADAssessment' Get-LocalComputerDomainName { $null }
         Mock -ModuleName 'RC4-ADAssessment' Get-ADComputer { $null }
         Mock -ModuleName 'RC4-ADAssessment' Get-ADTrust { $null }
         Mock -ModuleName 'RC4-ADAssessment' Get-ADUser {

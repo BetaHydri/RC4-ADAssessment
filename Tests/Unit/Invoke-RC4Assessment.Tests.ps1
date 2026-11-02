@@ -39,6 +39,7 @@ Describe 'Invoke-RC4Assessment' {
             [PSCustomObject]@{ DNSRoot = 'contoso.com'; DistinguishedName = 'DC=contoso,DC=com' }
         }
         Mock -ModuleName 'RC4-ADAssessment' Get-ADDomainController { @() }
+        Mock -ModuleName 'RC4-ADAssessment' Get-LocalComputerDomainName { $null }
         Mock -ModuleName 'RC4-ADAssessment' Get-ADComputer { $null }
         Mock -ModuleName 'RC4-ADAssessment' Get-ADTrust { $null }
         Mock -ModuleName 'RC4-ADAssessment' Get-ADUser {
@@ -75,10 +76,49 @@ Describe 'Invoke-RC4Assessment' {
         $result.Domain | Should -Be 'fabrikam.com'
     }
 
-    It 'Does not fall back to the caller domain when the server domain cannot be resolved' {
+    It 'Aborts instead of reporting when the server domain cannot be resolved' {
         Mock -ModuleName 'RC4-ADAssessment' Get-ADDomain -ParameterFilter { $Server -eq 'dc01.fabrikam.com' } { throw 'unreachable' }
-        $result = Invoke-RC4Assessment -Server 'dc01.fabrikam.com'
-        $result.Domain | Should -Not -Be 'contoso.com'
+        { Invoke-RC4Assessment -Server 'dc01.fabrikam.com' } | Should -Throw '*Could not contact or resolve*'
+    }
+
+    It 'Aborts when -Domain names a domain that does not exist' {
+        Mock -ModuleName 'RC4-ADAssessment' Get-ADDomainController -ParameterFilter { $DomainName -eq 'nope.invalid' } { throw 'no DC found' }
+        Mock -ModuleName 'RC4-ADAssessment' Get-ADDomain -ParameterFilter { $Server -eq 'nope.invalid' } { throw 'server not found' }
+        { Invoke-RC4Assessment -Domain 'nope.invalid' } | Should -Throw '*Could not contact or resolve*nope.invalid*'
+    }
+
+    Context 'Cross-forest: user logon domain differs from the computer domain' {
+        BeforeEach {
+            Mock -ModuleName 'RC4-ADAssessment' Get-LocalComputerDomainName { 'fabrikam.com' }
+            Mock -ModuleName 'RC4-ADAssessment' Get-ADDomainController -ParameterFilter { $DomainName -eq 'fabrikam.com' } {
+                [PSCustomObject]@{ HostName = 'dc01.fabrikam.com' }
+            }
+            # Without -Server the AD cmdlets would answer with the user's logon domain (contoso.com)
+            Mock -ModuleName 'RC4-ADAssessment' Get-ADDomain -ParameterFilter { $Server -eq 'dc01.fabrikam.com' } {
+                [PSCustomObject]@{ DNSRoot = 'fabrikam.com'; DistinguishedName = 'DC=fabrikam,DC=com' }
+            }
+        }
+
+        It 'Reports the computer domain when no -Domain is given' {
+            $result = Invoke-RC4Assessment
+            $result.Domain | Should -Be 'fabrikam.com'
+        }
+
+        It 'Targets a DC of the computer domain for all queries' {
+            $null = Invoke-RC4Assessment
+            Should -Invoke -ModuleName 'RC4-ADAssessment' Get-ADDomain -ParameterFilter { $Server -eq 'dc01.fabrikam.com' } -Times 1 -Scope It
+        }
+
+        It 'Lets an explicit -Domain win over the computer domain' {
+            Mock -ModuleName 'RC4-ADAssessment' Get-ADDomainController -ParameterFilter { $DomainName -eq 'contoso.com' } {
+                [PSCustomObject]@{ HostName = 'dc01.contoso.com' }
+            }
+            Mock -ModuleName 'RC4-ADAssessment' Get-ADDomain -ParameterFilter { $Server -eq 'dc01.contoso.com' } {
+                [PSCustomObject]@{ DNSRoot = 'contoso.com'; DistinguishedName = 'DC=contoso,DC=com' }
+            }
+            $result = Invoke-RC4Assessment -Domain 'contoso.com'
+            $result.Domain | Should -Be 'contoso.com'
+        }
     }
 
     It 'Populates OverallStatus' {

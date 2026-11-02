@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [5.2.0] - 2026-11-02
+
+### Fixed
+
+- Cross-forest / admin-forest runs: without `-Domain`/`-Server` the report showed the
+  logon domain of the user instead of the assessed domain. The tool now targets the
+  domain of the computer it runs on (new private helper `Get-LocalComputerDomainName`),
+  uses a DC of that domain for all queries, and takes the report domain name from the
+  domain actually queried.
+- An unknown or unreachable `-Domain` / `-Server` value now aborts with a clear error
+  (`TargetDomainUnreachable`) instead of producing a report for a non-existent domain.
+- Forest assessment (parallel mode): a failing domain is reported as `Failed` instead
+  of silently dropping out of the summary.
+- A DC locator result without host name no longer yields an empty `-Server` value.
+
 ### Changed
 
 - Microsoft RC4 enforcement (July 2026) is no longer described as upcoming in the

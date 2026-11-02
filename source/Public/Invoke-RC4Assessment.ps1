@@ -10,7 +10,9 @@
     and Security event log analysis (4768/4769). Produces a structured results hashtable
     and optional JSON/CSV/guidance exports.
 .PARAMETER Domain
-    Target domain to assess. Defaults to the current domain.
+    Target domain to assess. Defaults to the domain of the computer running the tool
+    (not the logon domain of the user), so it also works with admin-forest identities.
+    The assessment aborts if the domain cannot be resolved or contacted.
 .PARAMETER Server
     Specific domain controller to query.
 .PARAMETER AnalyzeEventLogs
@@ -94,59 +96,71 @@ Write-Host "  $([char]0x2713) Actionable guidance for manual validation`n" -Fore
 
 # Set up parameters for AD commands
 $serverParams = @{}
-if ($PSBoundParameters.ContainsKey('Domain')) {
-    if ($Domain) {
-        # When domain is specified, try to resolve to a specific DC for clearer error messages
-        try {
-            $discoveredDC = Get-ADDomainController -DomainName $Domain -Discover -ErrorAction Stop
-            # Extract hostname as a simple string (handle arrays, collections, and objects)
-            if ($discoveredDC.HostName -is [array]) {
-                $resolvedDC = [string]$discoveredDC.HostName[0]
-            }
-            elseif ($discoveredDC.HostName.Value) {
-                # Handle ADPropertyValueCollection
-                $resolvedDC = [string]$discoveredDC.HostName.Value
-            }
-            else {
-                # Direct property access
-                $resolvedDC = [string]$discoveredDC.HostName
-            }
-            $serverParams['Server'] = $resolvedDC
-            Write-Finding -Status "INFO" -Message "Targeting domain: $Domain (using DC: $resolvedDC)"
-        }
-        catch {
-            # If discovery fails, fall back to domain name
-            $serverParams['Server'] = $Domain
-            Write-Finding -Status "WARNING" -Message "Could not auto-discover DC for domain '$Domain', using domain name directly"
-            Write-Host "  Error: $($_.Exception.Message)" -ForegroundColor Yellow
-            Write-Host "  Tip: Use -Server parameter to specify a specific DC if the domain is unreachable" -ForegroundColor Gray
-        }
-    }
-}
-elseif ($PSBoundParameters.ContainsKey('Server')) {
-    if ($Server) {
-        $serverParams['Server'] = $Server
-        Write-Finding -Status "INFO" -Message "Targeting server: $Server"
+
+# Without -Domain/-Server the AD cmdlets default to the logon domain of the USER, which is
+# wrong in cross-forest/admin-forest setups. Target the domain of this computer explicitly.
+if (-not $Domain -and -not $Server) {
+    $localDomain = Get-LocalComputerDomainName
+    if ($localDomain) {
+        $Domain = $localDomain
+        Write-Finding -Status "INFO" -Message "No -Domain specified: using the domain of this computer ($localDomain). Use -Domain to assess a different domain."
     }
 }
 
-# Resolve domain name: explicit -Domain wins, then query the target server, then fall back to caller's domain
-$resolvedDomainName = if ($Domain) {
-    $Domain
-}
-elseif ($Server) {
+if ($Domain) {
+    # When domain is specified, try to resolve to a specific DC for clearer error messages
     try {
-        (Get-ADDomain @serverParams).DNSRoot
+        $discoveredDC = Get-ADDomainController -DomainName $Domain -Discover -ErrorAction Stop
+        # Extract hostname as a simple string (handle arrays, collections, and objects)
+        if ($discoveredDC.HostName -is [array]) {
+            $resolvedDC = [string]$discoveredDC.HostName[0]
+        }
+        elseif ($discoveredDC.HostName.Value) {
+            # Handle ADPropertyValueCollection
+            $resolvedDC = [string]$discoveredDC.HostName.Value
+        }
+        else {
+            # Direct property access
+            $resolvedDC = [string]$discoveredDC.HostName
+        }
+        if (-not $resolvedDC) {
+            throw "DC locator returned no host name for domain '$Domain'"
+        }
+        $serverParams['Server'] = $resolvedDC
+        Write-Finding -Status "INFO" -Message "Targeting domain: $Domain (using DC: $resolvedDC)"
     }
     catch {
-        # Never fall back to the caller's domain: with a cross-forest (admin forest) identity it is the wrong domain
-        Write-Verbose "Could not resolve domain from server '$Server': $($_.Exception.Message)"
-        if ($Server -match '^[^.]+\.(.+)$') { $Matches[1] } else { $Server }
+        # If discovery fails, fall back to domain name; the reachability check below aborts if it is unusable
+        $serverParams['Server'] = $Domain
+        Write-Finding -Status "WARNING" -Message "Could not auto-discover DC for domain '$Domain', using domain name directly"
+        Write-Host "  Error: $($_.Exception.Message)" -ForegroundColor Yellow
+        Write-Host "  Tip: Use -Server parameter to specify a specific DC if the domain is unreachable" -ForegroundColor Gray
     }
 }
-else {
-    (Get-ADDomain).DNSRoot
+elseif ($Server) {
+    $serverParams['Server'] = $Server
+    Write-Finding -Status "INFO" -Message "Targeting server: $Server"
 }
+
+# Verify the target is reachable and take the domain name from the domain actually queried.
+# Abort instead of producing a report for a domain that does not exist or cannot be contacted.
+try {
+    $targetDomainInfo = Get-ADDomain @serverParams -ErrorAction Stop
+}
+catch {
+    $target = if ($serverParams.ContainsKey('Server')) { $serverParams['Server'] } else { 'the current domain' }
+    $message = "Could not contact or resolve '$target': $($_.Exception.Message) Assessment aborted. Check the -Domain/-Server value, DNS resolution and trust/connectivity to the target domain."
+    $PSCmdlet.ThrowTerminatingError(
+        [System.Management.Automation.ErrorRecord]::new(
+            [System.InvalidOperationException]::new($message),
+            'TargetDomainUnreachable',
+            [System.Management.Automation.ErrorCategory]::ConnectionError,
+            $target
+        )
+    )
+}
+
+$resolvedDomainName = if ($targetDomainInfo.DNSRoot) { [string]$targetDomainInfo.DNSRoot } elseif ($Domain) { $Domain } else { $Server }
 
 # Initialize results object
 $results = @{

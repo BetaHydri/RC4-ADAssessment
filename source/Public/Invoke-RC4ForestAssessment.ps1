@@ -289,11 +289,23 @@
             }
 
             # Run assessment with splatted parameters and capture returned results object
-            $assessmentResults = Invoke-RC4Assessment @params
+            $domainName = $_
+            try {
+                $assessmentResults = Invoke-RC4Assessment @params -ErrorAction Stop
+            }
+            catch {
+                Write-Warning "Failed to assess domain $domainName : $($_.Exception.Message)"
+                return @{
+                    Domain = $domainName
+                    Status = "Failed"
+                    Error  = $_.Exception.Message
+                    Data   = $null
+                }
+            }
 
             # Return same structure as Invoke-DomainAssessment for consistency
             @{
-                Domain = $_
+                Domain = $domainName
                 Status = if ($assessmentResults) { $assessmentResults.OverallStatus } else { "UNKNOWN" }
                 Data   = $assessmentResults
             }
